@@ -39,10 +39,10 @@ app-install:
 ansible-install:
 	mkdir -p $(ANSIBLE_COLLECTIONS_PATH) $(ANSIBLE_VENDOR_ROLES_PATH)
 	$(ANSIBLE_ENV) ansible-galaxy role install --force \
-		--role-file ansible/requirements.yml \
+		--role-file requirements.yml \
 		--roles-path $(ANSIBLE_VENDOR_ROLES_PATH)
 	$(ANSIBLE_ENV) ansible-galaxy collection install --force \
-		--requirements-file ansible/requirements.yml \
+		--requirements-file requirements.yml \
 		--collections-path $(ANSIBLE_COLLECTIONS_PATH)
 
 test: backend-test frontend-check ansible-syntax
