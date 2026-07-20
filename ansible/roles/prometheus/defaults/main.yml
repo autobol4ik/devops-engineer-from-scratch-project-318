@@ -1,0 +1,28 @@
+---
+prometheus_rule_groups:
+  - name: scrape-targets
+    rules:
+      - alert: ApplicationMetricsUnavailable
+        expression: up{job="application"} != 1
+        duration: 2m
+        service: application
+        severity: critical
+        summary: Application metrics target is unavailable
+      - alert: NodeExporterUnavailable
+        expression: up{job="node"} != 1
+        duration: 3m
+        service: node-exporter
+        severity: critical
+        summary: Node Exporter target is unavailable
+      - alert: NginxExporterUnavailable
+        expression: up{job="nginx"} != 1
+        duration: 3m
+        service: nginx-exporter
+        severity: warning
+        summary: Nginx Exporter target is unavailable
+      - alert: RequiredMetricsMissing
+        expression: count(up{job=~"application|node|nginx"}) < 3
+        duration: 3m
+        service: monitoring
+        severity: critical
+        summary: One or more required scrape targets are missing

@@ -1,0 +1,9 @@
+.git
+.github
+.gradle
+build
+frontend/node_modules
+frontend/dist
+ansible
+assets
+.vault-password

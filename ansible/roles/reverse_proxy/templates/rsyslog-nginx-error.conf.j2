@@ -1,0 +1,14 @@
+template(name="Hexlet3NginxErrorJson" type="list" option.jsonf="on") {
+    property(outname="timestamp" name="timereported" dateFormat="rfc3339" format="jsonf")
+    property(outname="severity" name="syslogseverity-text" format="jsonf")
+    property(outname="message" name="msg" format="jsonf")
+}
+
+if ($programname == "hexlet_3_nginx_error") then {
+    action(
+        type="omfile"
+        file="{{ nginx_error_log_path }}"
+        template="Hexlet3NginxErrorJson"
+    )
+    stop
+}

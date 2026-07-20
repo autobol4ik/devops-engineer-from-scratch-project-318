@@ -1,0 +1,83 @@
+---
+- name: Create Nginx cache directory
+  ansible.builtin.file:
+    path: /var/cache/nginx/hexlet-3
+    state: directory
+    owner: www-data
+    group: www-data
+    mode: "0750"
+
+- name: Remove default Nginx virtual host
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Reload Nginx
+
+- name: Create metrics password file
+  community.general.htpasswd:
+    path: /etc/nginx/.hexlet-3-metrics.htpasswd
+    name: "{{ metrics_basic_auth_user }}"
+    password: "{{ metrics_basic_auth_password }}"
+    owner: root
+    group: www-data
+    mode: "0640"
+  no_log: true
+  notify: Reload Nginx
+
+- name: Create Nginx access log file
+  ansible.builtin.file:
+    path: "{{ nginx_access_log_path }}"
+    state: touch
+    owner: root
+    group: adm
+    mode: "0640"
+    access_time: preserve
+    modification_time: preserve
+
+- name: Create Nginx error log file
+  ansible.builtin.file:
+    path: "{{ nginx_error_log_path }}"
+    state: touch
+    owner: syslog
+    group: adm
+    mode: "0640"
+    access_time: preserve
+    modification_time: preserve
+  notify: Restart Rsyslog
+
+- name: Install structured Nginx error log pipeline
+  ansible.builtin.template:
+    src: rsyslog-nginx-error.conf.j2
+    dest: /etc/rsyslog.d/30-hexlet-3-nginx-error.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Rsyslog
+
+- name: Install Nginx log rotation policy
+  ansible.builtin.template:
+    src: logrotate.j2
+    dest: /etc/logrotate.d/hexlet-3-nginx
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Validate Nginx log rotation policy
+  ansible.builtin.command:
+    argv:
+      - logrotate
+      - --debug
+      - /etc/logrotate.d/hexlet-3-nginx
+  changed_when: false
+
+- name: Install application Nginx configuration
+  ansible.builtin.template:
+    src: application.conf.j2
+    dest: /etc/nginx/conf.d/hexlet-3.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload Nginx
+
+- name: Apply Nginx configuration before exporters start
+  ansible.builtin.meta: flush_handlers

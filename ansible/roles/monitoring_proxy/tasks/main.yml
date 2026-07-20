@@ -1,0 +1,70 @@
+---
+- name: Check monitoring proxy variables
+  ansible.builtin.assert:
+    that:
+      - tls_enabled | bool
+      - monitoring_domain | length > 0
+      - private_ip is match('^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$')
+      - >-
+        hostvars[groups['app'][0]].private_ip is
+        match('^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$')
+    fail_msg: HTTPS domain and private inventory addresses must be configured.
+
+- name: Check monitoring TLS certificate
+  ansible.builtin.stat:
+    path: "/etc/letsencrypt/live/{{ monitoring_domain }}/fullchain.pem"
+  register: monitoring_proxy_certificate
+
+- name: Require monitoring TLS certificate
+  ansible.builtin.assert:
+    that:
+      - monitoring_proxy_certificate.stat.exists
+    fail_msg: Run the TLS role before installing the monitoring reverse proxy.
+
+- name: Install monitoring Nginx virtual host
+  ansible.builtin.template:
+    src: monitoring.conf.j2
+    dest: /etc/nginx/conf.d/hexlet-4-monitoring.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload monitoring Nginx
+
+- name: Apply pending Nginx reload
+  ansible.builtin.meta: flush_handlers
+
+- name: Check Grafana through HTTPS proxy
+  ansible.builtin.uri:
+    url: https://127.0.0.1/api/health
+    headers:
+      Host: "{{ monitoring_domain }}"
+    validate_certs: false
+    status_code: 200
+  register: monitoring_proxy_grafana_health
+  until: monitoring_proxy_grafana_health.status == 200
+  retries: 15
+  delay: 2
+  changed_when: false
+
+- name: Check Prometheus through HTTPS proxy
+  ansible.builtin.uri:
+    url: https://127.0.0.1/prometheus/-/ready
+    headers:
+      Host: "{{ monitoring_domain }}"
+    validate_certs: false
+    status_code: 200
+  register: monitoring_proxy_prometheus_health
+  until: monitoring_proxy_prometheus_health.status == 200
+  retries: 15
+  delay: 2
+  changed_when: false
+
+- name: Check Loki through private proxy
+  ansible.builtin.uri:
+    url: "http://{{ private_ip }}:{{ loki_port }}/ready"
+    status_code: 200
+  register: monitoring_proxy_loki_health
+  until: monitoring_proxy_loki_health.status == 200
+  retries: 15
+  delay: 2
+  changed_when: false

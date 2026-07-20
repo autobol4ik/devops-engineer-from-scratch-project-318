@@ -1,0 +1,144 @@
+---
+- name: Check Prometheus variables
+  ansible.builtin.assert:
+    that:
+      - prometheus_version == "3.13.1"
+      - metrics_basic_auth_user | length > 0
+      - metrics_basic_auth_password | length > 0
+    fail_msg: >-
+      Prometheus version and metrics Basic Auth credentials must be configured.
+  no_log: true
+
+- name: Create Prometheus configuration directory
+  ansible.builtin.file:
+    path: "{{ prometheus_config_directory }}"
+    state: directory
+    owner: "65534"
+    group: "65534"
+    mode: "0750"
+
+- name: Install Prometheus configuration
+  ansible.builtin.template:
+    src: prometheus.yml.j2
+    dest: "{{ prometheus_config_directory }}/prometheus.yml"
+    owner: "65534"
+    group: "65534"
+    mode: "0640"
+  notify: Restart Prometheus
+
+- name: Install Prometheus alert rules
+  ansible.builtin.template:
+    src: alert-rules.yml.j2
+    dest: "{{ prometheus_config_directory }}/alert-rules.yml"
+    owner: "65534"
+    group: "65534"
+    mode: "0640"
+  notify: Restart Prometheus
+
+- name: Install Prometheus metrics password file
+  ansible.builtin.copy:
+    content: "{{ metrics_basic_auth_password }}\n"
+    dest: "{{ prometheus_config_directory }}/app-metrics-password"
+    owner: "65534"
+    group: "65534"
+    mode: "0400"
+  no_log: true
+  notify: Restart Prometheus
+
+- name: Create monitoring Docker network
+  community.docker.docker_network:
+    name: "{{ monitoring_network_name }}"
+    state: present
+
+- name: Create Prometheus data volume
+  community.docker.docker_volume:
+    name: "{{ prometheus_data_volume }}"
+    state: present
+
+- name: Pull Prometheus image
+  community.docker.docker_image:
+    name: "{{ prometheus_image }}"
+    source: pull
+
+- name: Validate Prometheus configuration
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --entrypoint
+      - /bin/promtool
+      - --volume
+      - >-
+        {{ [prometheus_config_directory ~ '/prometheus.yml',
+        '/etc/prometheus/prometheus.yml', 'ro'] | join(':') }}
+      - --volume
+      - >-
+        {{ [prometheus_config_directory ~ '/alert-rules.yml',
+        '/etc/prometheus/alert-rules.yml', 'ro'] | join(':') }}
+      - --volume
+      - >-
+        {{ [prometheus_config_directory ~ '/app-metrics-password',
+        '/etc/prometheus/app-metrics-password', 'ro'] | join(':') }}
+      - "{{ prometheus_image }}"
+      - check
+      - config
+      - /etc/prometheus/prometheus.yml
+  changed_when: false
+
+- name: Start Prometheus container
+  community.docker.docker_container:
+    name: "{{ prometheus_container_name }}"
+    image: "{{ prometheus_image }}"
+    state: started
+    restart_policy: unless-stopped
+    pull: never
+    memory: "{{ prometheus_memory_limit }}"
+    pids_limit: "{{ prometheus_pids_limit }}"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time={{ prometheus_retention_time }}"
+      - "--web.external-url=https://{{ monitoring_domain }}/prometheus/"
+      - "--web.route-prefix=/prometheus"
+    networks:
+      - name: "{{ monitoring_network_name }}"
+    networks_cli_compatible: true
+    published_ports:
+      - "127.0.0.1:{{ prometheus_port }}:9090"
+    volumes:
+      - "{{ prometheus_data_volume }}:/prometheus"
+      - >-
+        {{ [prometheus_config_directory ~ '/prometheus.yml',
+        '/etc/prometheus/prometheus.yml', 'ro'] | join(':') }}
+      - >-
+        {{ [prometheus_config_directory ~ '/alert-rules.yml',
+        '/etc/prometheus/alert-rules.yml', 'ro'] | join(':') }}
+      - >-
+        {{ [prometheus_config_directory ~ '/app-metrics-password',
+        '/etc/prometheus/app-metrics-password', 'ro'] | join(':') }}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opts:
+      - no-new-privileges:true
+    log_driver: local
+    log_options:
+      max-size: 10m
+      max-file: "3"
+
+- name: Apply pending Prometheus restart
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for Prometheus readiness
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ prometheus_port }}/prometheus/-/ready"
+    status_code: 200
+    return_content: true
+  register: prometheus_readiness
+  until: prometheus_readiness.status == 200
+  retries: 30
+  delay: 2
+  changed_when: false

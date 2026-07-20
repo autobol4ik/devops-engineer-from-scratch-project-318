@@ -1,0 +1,6 @@
+---
+- name: Configure observability server
+  ansible.builtin.import_playbook: monitoring.yml
+
+- name: Configure application server
+  ansible.builtin.import_playbook: app.yml

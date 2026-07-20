@@ -1,0 +1,27 @@
+---
+deployment_environment: production
+
+app_domain: hexlet-3.duckdns.org
+monitoring_domain: hexlet-4.duckdns.org
+app_metrics_proxy_port: 9090
+node_exporter_port: 9100
+nginx_exporter_port: 9113
+loki_port: 3100
+
+app_inventory_host: "{{ groups['app'] | first }}"
+monitoring_inventory_host: "{{ groups['monitoring'] | first }}"
+app_private_ip: "{{ hostvars[app_inventory_host].private_ip }}"
+monitoring_private_ip: "{{ hostvars[monitoring_inventory_host].private_ip }}"
+
+ssh_port: 22
+metrics_basic_auth_user: prometheus
+metrics_basic_auth_password: "{{ vault_metrics_basic_auth_password }}"
+
+docker_users:
+  - "{{ ansible_user }}"
+docker_install_compose_plugin: false
+docker_daemon_options:
+  log-driver: local
+  log-opts:
+    max-size: 10m
+    max-file: "3"

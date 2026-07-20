@@ -1,0 +1,30 @@
+---
+apiVersion: 1
+
+deleteDatasources:
+  - name: Prometheus
+    orgId: 1
+  - name: Loki
+    orgId: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://{{ prometheus_container_name }}:9090/prometheus
+    isDefault: true
+    editable: false
+    jsonData:
+      prometheusType: Prometheus
+      prometheusVersion: {{ prometheus_version | to_json }}
+      timeInterval: 15s
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://{{ loki_container_name }}:3100
+    editable: false
+    jsonData:
+      maxLines: 1000

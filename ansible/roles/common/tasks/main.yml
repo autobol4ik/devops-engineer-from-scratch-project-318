@@ -1,0 +1,41 @@
+---
+- name: Check supported operating system
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.os_family == "Debian"
+    fail_msg: This role supports Debian and Ubuntu hosts.
+
+- name: Set server hostname
+  ansible.builtin.hostname:
+    name: "{{ server_hostname }}"
+
+- name: Install packages required by the deployment
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - logrotate
+      - python3-docker
+      - python3-passlib
+      - python3-requests
+      - rsyslog
+      - ufw
+      - unzip
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create cache directory for downloaded releases
+  ansible.builtin.file:
+    path: /var/cache/hexlet-4
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create release extraction directory
+  ansible.builtin.file:
+    path: /opt/hexlet-4
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"

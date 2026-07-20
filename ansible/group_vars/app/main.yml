@@ -1,0 +1,120 @@
+---
+server_hostname: hexlet-3-vm
+certbot_admin_email: vladimir.autobol@gmail.com
+tls_enabled: true
+
+app_image_repository: autobol4ik/devops-engineer-from-scratch-project-318
+app_image_tag: CHANGE_ME
+app_container_name: hexlet-3-app
+app_port: 8080
+app_management_internal_port: 9090
+app_uid: 10001
+app_gid: 10001
+app_memory_limit: 768m
+app_pids_limit: 256
+app_network_name: hexlet-3-network
+
+app_data_directory: /var/lib/hexlet-3/uploads
+nginx_access_log_path: /var/log/nginx/hexlet-3-access.json
+nginx_error_log_path: /var/log/nginx/hexlet-3-error.json
+nginx_stub_status_port: 8081
+
+database_container_enabled: true
+database_image: postgres:17-alpine
+database_container_name: hexlet-3-postgres
+database_name: bulletins
+database_volume_name: hexlet-3-postgres-data
+database_memory_limit: 512m
+database_pids_limit: 128
+
+node_exporter_version: 1.12.1
+node_exporter_archive: >-
+  node_exporter-{{ node_exporter_version }}.linux-amd64.tar.gz
+node_exporter_download_url: >-
+  https://github.com/prometheus/node_exporter/releases/download/v{{ node_exporter_version }}/{{ node_exporter_archive }}
+node_exporter_checksum_url: >-
+  https://github.com/prometheus/node_exporter/releases/download/v{{ node_exporter_version }}/sha256sums.txt
+
+nginx_exporter_version: 1.5.1
+nginx_exporter_archive: >-
+  nginx-prometheus-exporter_{{ nginx_exporter_version }}_linux_amd64.tar.gz
+nginx_exporter_release_url: >-
+  https://github.com/nginx/nginx-prometheus-exporter/releases/download/v{{ nginx_exporter_version }}
+nginx_exporter_checksums_file: >-
+  nginx-prometheus-exporter_{{ nginx_exporter_version }}_checksums.txt
+nginx_exporter_download_url: "{{ nginx_exporter_release_url }}/{{ nginx_exporter_archive }}"
+nginx_exporter_checksum_url: "{{ nginx_exporter_release_url }}/{{ nginx_exporter_checksums_file }}"
+
+promtail_version: 3.5.12
+promtail_archive: promtail-linux-amd64.zip
+promtail_download_url: >-
+  https://github.com/grafana/loki/releases/download/v{{ promtail_version }}/{{ promtail_archive }}
+promtail_checksum_url: >-
+  https://github.com/grafana/loki/releases/download/v{{ promtail_version }}/SHA256SUMS
+promtail_config_directory: /etc/promtail
+promtail_data_directory: /var/lib/promtail
+promtail_http_port: 9080
+
+registry_username: "{{ vault_registry_username }}"
+registry_token: "{{ vault_registry_token }}"
+
+application_environment:
+  SPRING_DATASOURCE_URL: "{{ vault_database_url }}"
+  SPRING_DATASOURCE_USERNAME: "{{ vault_database_username }}"
+  SPRING_DATASOURCE_PASSWORD: "{{ vault_database_password }}"
+  STORAGE_S3_BUCKET: "{{ vault_s3_bucket }}"
+  STORAGE_S3_REGION: "{{ vault_s3_region }}"
+  STORAGE_S3_ENDPOINT: "{{ vault_s3_endpoint }}"
+  STORAGE_S3_ACCESSKEY: "{{ vault_s3_access_key }}"
+  STORAGE_S3_SECRETKEY: "{{ vault_s3_secret_key }}"
+  STORAGE_S3_CDNURL: "{{ vault_s3_cdn_url }}"
+  SERVER_FORWARD_HEADERS_STRATEGY: framework
+  MANAGEMENT_SERVER_PORT: "9090"
+  JAVA_TOOL_OPTIONS: >-
+    -XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/urandom
+
+migration_environment_overrides:
+  SPRING_PROFILES_ACTIVE: prod,migration
+  SPRING_FLYWAY_ENABLED: "true"
+
+runtime_environment_overrides:
+  SPRING_PROFILES_ACTIVE: prod
+  SPRING_FLYWAY_ENABLED: "false"
+
+app_public_tcp_ports:
+  - 80
+  - 443
+
+firewall_public_tcp_ports: "{{ app_public_tcp_ports }}"
+firewall_restricted_rules:
+  - source: "{{ monitoring_private_ip }}"
+    destination: "{{ app_private_ip }}"
+    port: "{{ app_metrics_proxy_port }}"
+  - source: "{{ monitoring_private_ip }}"
+    destination: "{{ app_private_ip }}"
+    port: "{{ node_exporter_port }}"
+  - source: "{{ monitoring_private_ip }}"
+    destination: "{{ app_private_ip }}"
+    port: "{{ nginx_exporter_port }}"
+
+nginx_remove_default_vhost: true
+nginx_server_tokens: "off"
+nginx_client_max_body_size: 20m
+nginx_proxy_cache_path: >-
+  /var/cache/nginx/hexlet-3 levels=1:2 keys_zone=hexlet_3_cache:10m
+  max_size=256m inactive=1h use_temp_path=off
+
+certbot_install_method: package
+certbot_create_if_missing: true
+certbot_create_method: standalone
+certbot_create_standalone_stop_services:
+  - nginx
+certbot_auto_renew: true
+certbot_auto_renew_user: root
+certbot_auto_renew_hour: "3"
+certbot_auto_renew_minute: "17"
+certbot_auto_renew_options: --quiet
+certbot_certs:
+  - name: "{{ app_domain }}"
+    domains:
+      - "{{ app_domain }}"

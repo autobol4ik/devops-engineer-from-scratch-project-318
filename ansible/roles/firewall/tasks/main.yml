@@ -1,0 +1,37 @@
+---
+- name: Rate-limit SSH connections
+  community.general.ufw:
+    rule: limit
+    port: "{{ ssh_port }}"
+    proto: tcp
+
+- name: Allow public service traffic
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+  loop: "{{ firewall_public_tcp_ports }}"
+
+- name: Allow restricted service traffic
+  community.general.ufw:
+    rule: allow
+    from_ip: "{{ item.source }}"
+    to_ip: "{{ item.destination }}"
+    port: "{{ item.port }}"
+    proto: tcp
+  loop: "{{ firewall_restricted_rules }}"
+
+- name: Deny incoming traffic by default
+  community.general.ufw:
+    direction: incoming
+    policy: deny
+
+- name: Allow outgoing traffic by default
+  community.general.ufw:
+    direction: outgoing
+    policy: allow
+
+- name: Enable firewall
+  community.general.ufw:
+    state: enabled
+    logging: low

@@ -1,0 +1,22 @@
+---
+- name: Validate Rsyslog configuration
+  ansible.builtin.command: /usr/sbin/rsyslogd -N1
+  changed_when: false
+  listen: Restart Rsyslog
+
+- name: Restart Rsyslog service
+  ansible.builtin.service:
+    name: rsyslog
+    state: restarted
+  listen: Restart Rsyslog
+
+- name: Validate Nginx configuration
+  ansible.builtin.command: nginx -t
+  changed_when: false
+  listen: Reload Nginx
+
+- name: Reload Nginx service
+  ansible.builtin.service:
+    name: nginx
+    state: reloaded
+  listen: Reload Nginx

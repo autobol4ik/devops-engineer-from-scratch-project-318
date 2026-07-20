@@ -1,0 +1,96 @@
+---
+- name: Check Loki version
+  ansible.builtin.assert:
+    that:
+      - loki_version == "3.7.3"
+    fail_msg: Loki must use the version required by the project.
+
+- name: Create Loki configuration directory
+  ansible.builtin.file:
+    path: "{{ loki_config_directory }}"
+    state: directory
+    owner: "10001"
+    group: "10001"
+    mode: "0750"
+
+- name: Install Loki configuration
+  ansible.builtin.template:
+    src: loki.yml.j2
+    dest: "{{ loki_config_directory }}/loki.yml"
+    owner: "10001"
+    group: "10001"
+    mode: "0440"
+  notify: Restart Loki
+
+- name: Create monitoring Docker network
+  community.docker.docker_network:
+    name: "{{ monitoring_network_name }}"
+    state: present
+
+- name: Create Loki data volume
+  community.docker.docker_volume:
+    name: "{{ loki_data_volume }}"
+    state: present
+
+- name: Pull Loki image
+  community.docker.docker_image:
+    name: "{{ loki_image }}"
+    source: pull
+
+- name: Validate Loki configuration
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --volume
+      - "{{ loki_config_directory }}/loki.yml:/etc/loki/loki.yml:ro"
+      - "{{ loki_image }}"
+      - -config.file=/etc/loki/loki.yml
+      - -verify-config=true
+  changed_when: false
+
+- name: Start Loki container
+  community.docker.docker_container:
+    name: "{{ loki_container_name }}"
+    image: "{{ loki_image }}"
+    state: started
+    restart_policy: unless-stopped
+    pull: never
+    memory: "{{ loki_memory_limit }}"
+    pids_limit: "{{ loki_pids_limit }}"
+    command:
+      - -config.file=/etc/loki/loki.yml
+    networks:
+      - name: "{{ monitoring_network_name }}"
+    networks_cli_compatible: true
+    published_ports:
+      - "127.0.0.1:{{ loki_port }}:3100"
+    volumes:
+      - "{{ loki_data_volume }}:/loki"
+      - "{{ loki_config_directory }}/loki.yml:/etc/loki/loki.yml:ro"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opts:
+      - no-new-privileges:true
+    log_driver: local
+    log_options:
+      max-size: 10m
+      max-file: "3"
+
+- name: Apply pending Loki restart
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for Loki readiness
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ loki_port }}/ready"
+    status_code: 200
+    return_content: true
+  register: loki_readiness
+  until: loki_readiness.status == 200
+  retries: 30
+  delay: 2
+  changed_when: false
