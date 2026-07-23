@@ -1,5 +1,5 @@
 ---
-name: CI
+name: Infrastructure CI/CD
 
 "on":
   push:
@@ -13,41 +13,13 @@ permissions:
   contents: read
 
 env:
-  IMAGE_NAME: autobol4ik/devops-engineer-from-scratch-project-318
+  IMAGE_NAME: autobol4ik/hexlet-4-bulletin-board
 
 jobs:
-  backend:
+  validate:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 25
-          cache: gradle
-      - name: Check backend formatting
-        run: make backend-lint
-      - name: Run backend tests
-        run: make backend-test
-
-  frontend:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install frontend dependencies
-        run: npm ci --prefix frontend
-      - name: Check frontend
-        run: make frontend-lint frontend-check
-      - name: Build frontend
-        run: npm run build --prefix frontend
-
-  infrastructure:
-    runs-on: ubuntu-latest
+    outputs:
+      app-source-ref: ${{ steps.source.outputs.ref }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -60,38 +32,30 @@ jobs:
           ansible-lint==26.6.0
       - name: Install Ansible dependencies
         run: make ansible-install
-      - name: Validate infrastructure code
-        run: make ansible-lint ansible-syntax dashboards-lint
+      - name: Read pinned application revision
+        id: source
+        run: |
+          ref="$(make --silent print-app-source-ref)"
+          printf '%s\n' "$ref" | grep -Eq '^[0-9a-f]{40}$'
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - name: Validate infrastructure repository
+        run: make check
 
   image:
     needs:
-      - backend
-      - frontend
-      - infrastructure
+      - validate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
       - uses: docker/setup-buildx-action@v3
-      - name: Log in to Docker Hub
-        if: github.event_name == 'push'
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Build and publish image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: ${{ github.event_name == 'push' }}
-          tags: |
-            ${{ env.IMAGE_NAME }}:latest
-            ${{ env.IMAGE_NAME }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Check pinned application image
+        env:
+          APP_SOURCE_REF: ${{ needs.validate.outputs.app-source-ref }}
+        run: docker buildx imagetools inspect "$IMAGE_NAME:$APP_SOURCE_REF"
 
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs:
+      - validate
       - image
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -162,8 +126,8 @@ jobs:
           EOF
       - name: Install Ansible dependencies
         run: make ansible-install
-      - name: Deploy application and observability stack
-        run: make deploy IMAGE_TAG="$GITHUB_SHA"
+      - name: Deploy pinned application and observability stack
+        run: make deploy
       - name: Run smoke checks
         run: make smoke
       - name: Remove deployment credentials

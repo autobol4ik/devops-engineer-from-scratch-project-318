@@ -1,9 +1,7 @@
 SHELL := /bin/bash
 
-GRADLE := ./gradlew --no-daemon
-IMAGE_NAME ?= autobol4ik/devops-engineer-from-scratch-project-318
-IMAGE_TAG ?= latest
-LOCAL_CONTAINER_NAME ?= hexlet-4-local-app
+APP_SOURCE_REF := 37355381d5cd873be072f5cf09631ff9d6136128
+APP_IMAGE_REPOSITORY ?= autobol4ik/hexlet-4-bulletin-board
 
 ANSIBLE_DIR := $(CURDIR)/ansible
 ANSIBLE_CONFIG_PATH := $(ANSIBLE_DIR)/ansible.cfg
@@ -25,16 +23,32 @@ ANSIBLE_ENV := ANSIBLE_CONFIG=$(ANSIBLE_CONFIG_PATH) \
 	ANSIBLE_COLLECTIONS_PATH=$(ANSIBLE_COLLECTIONS_PATH) \
 	ANSIBLE_ROLES_PATH=$(ANSIBLE_ROLES_PATH)
 
-.PHONY: install app-install ansible-install test backend-test frontend-check \
-	lint backend-lint frontend-lint ansible-lint dashboards-lint build run start \
-	docker-build docker-run ansible-syntax prepare deploy deploy-app \
-	deploy-monitoring smoke vault-edit
+.PHONY: setup install check test lint boundary validate-app-source-ref \
+	ansible-install ansible-lint ansible-syntax dashboards-lint prepare deploy \
+	deploy-app deploy-monitoring smoke vault-edit print-app-source-ref
 
-install: app-install ansible-install
+setup: install
 
-app-install:
-	$(GRADLE) dependencies
-	npm ci --prefix frontend
+install: ansible-install
+
+check: lint ansible-syntax
+
+test: boundary validate-app-source-ref ansible-syntax dashboards-lint
+
+lint: boundary validate-app-source-ref ansible-lint dashboards-lint
+
+boundary:
+	@for path in src frontend gradle Dockerfile build.gradle.kts \
+		settings.gradle.kts gradlew gradlew.bat public versions.properties \
+		terraform k8s; do \
+		test ! -e "$$path" || { \
+			echo "$$path belongs in the application repository"; \
+			exit 1; \
+		}; \
+	done
+
+validate-app-source-ref:
+	@printf '%s\n' "$(APP_SOURCE_REF)" | grep -Eq '^[0-9a-f]{40}$$'
 
 ansible-install:
 	mkdir -p $(ANSIBLE_COLLECTIONS_PATH) $(ANSIBLE_VENDOR_ROLES_PATH)
@@ -45,22 +59,6 @@ ansible-install:
 		--requirements-file requirements.yml \
 		--collections-path $(ANSIBLE_COLLECTIONS_PATH)
 
-test: backend-test frontend-check ansible-syntax
-
-backend-test:
-	$(GRADLE) test
-
-frontend-check:
-	npm run type-check --prefix frontend
-
-lint: backend-lint frontend-lint ansible-lint dashboards-lint
-
-backend-lint:
-	$(GRADLE) spotlessCheck
-
-frontend-lint:
-	npm run lint --prefix frontend
-
 ansible-lint:
 	$(ANSIBLE_ENV) ansible-lint --profile production \
 		$(ANSIBLE_ROLE_DIRS)
@@ -69,35 +67,15 @@ ansible-lint:
 	$(ANSIBLE_ENV) ansible-lint --profile production \
 		$(ANSIBLE_VARIABLE_FILES)
 
-dashboards-lint:
-	find ansible/roles/grafana/files/dashboards -type f -name '*.json' \
-		-print0 | xargs -0 -r -n1 jq empty
-
-build: lint test
-	$(GRADLE) bootJar
-	npm run build --prefix frontend
-
-run:
-	$(GRADLE) bootRun
-
-start: run
-
-docker-build:
-	docker build --tag $(IMAGE_NAME):$(IMAGE_TAG) .
-
-docker-run:
-	docker run --rm --name $(LOCAL_CONTAINER_NAME) \
-		--publish 8080:8080 \
-		--publish 127.0.0.1:9090:9090 \
-		--env SPRING_PROFILES_ACTIVE=dev \
-		--volume hexlet-4-local-data:/tmp/bulletin-images \
-		$(IMAGE_NAME):$(IMAGE_TAG)
-
 ansible-syntax:
 	$(ANSIBLE_ENV) ansible-playbook \
 		--inventory $(ANSIBLE_EXAMPLE_INVENTORY) \
 		--extra-vars @ansible/group_vars/all/vault.yml.example \
 		--syntax-check $(ANSIBLE_SITE_PLAYBOOK)
+
+dashboards-lint:
+	find ansible/roles/grafana/files/dashboards -type f -name '*.json' \
+		-print0 | xargs -0 -r -n1 jq empty
 
 prepare: ansible-install
 	test -f $(ANSIBLE_INVENTORY)
@@ -108,27 +86,27 @@ prepare: ansible-install
 		--extra-vars @ansible/group_vars/all/vault.yml \
 		$(ANSIBLE_SITE_PLAYBOOK) --tags prepare
 
-deploy: ansible-install
+deploy: ansible-install validate-app-source-ref
 	test -f $(ANSIBLE_INVENTORY)
 	test -f .vault-password
-	[[ "$(IMAGE_TAG)" =~ ^[0-9a-f]{40}$$ ]]
 	$(ANSIBLE_ENV) ansible-playbook \
 		--inventory $(ANSIBLE_INVENTORY) \
 		--vault-password-file .vault-password \
 		$(ANSIBLE_SITE_PLAYBOOK) \
 		--extra-vars @ansible/group_vars/all/vault.yml \
-		--extra-vars app_image_tag=$(IMAGE_TAG)
+		--extra-vars app_image_repository=$(APP_IMAGE_REPOSITORY) \
+		--extra-vars app_image_tag=$(APP_SOURCE_REF)
 
-deploy-app: ansible-install
+deploy-app: ansible-install validate-app-source-ref
 	test -f $(ANSIBLE_INVENTORY)
 	test -f .vault-password
-	[[ "$(IMAGE_TAG)" =~ ^[0-9a-f]{40}$$ ]]
 	$(ANSIBLE_ENV) ansible-playbook \
 		--inventory $(ANSIBLE_INVENTORY) \
 		--vault-password-file .vault-password \
 		$(ANSIBLE_APP_PLAYBOOK) \
 		--extra-vars @ansible/group_vars/all/vault.yml \
-		--extra-vars app_image_tag=$(IMAGE_TAG)
+		--extra-vars app_image_repository=$(APP_IMAGE_REPOSITORY) \
+		--extra-vars app_image_tag=$(APP_SOURCE_REF)
 
 deploy-monitoring: ansible-install
 	test -f $(ANSIBLE_INVENTORY)
@@ -150,3 +128,6 @@ smoke:
 
 vault-edit:
 	ansible-vault edit ansible/group_vars/all/vault.yml
+
+print-app-source-ref:
+	@printf '%s\n' "$(APP_SOURCE_REF)"

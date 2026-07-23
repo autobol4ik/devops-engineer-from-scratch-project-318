@@ -26,16 +26,6 @@
     state: present
   when: database_container_enabled | bool
 
-- name: Authenticate in container registry
-  community.docker.docker_login:
-    registry_url: https://index.docker.io/v1/
-    username: "{{ registry_username }}"
-    password: "{{ registry_token }}"
-  when:
-    - registry_username | length > 0
-    - registry_token | length > 0
-  no_log: true
-
 - name: Pull application image
   community.docker.docker_image:
     name: "{{ app_image_repository }}"

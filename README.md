@@ -6,6 +6,12 @@
 
 Проект разворачивает приложение с доской объявлений и отдельный сервер мониторинга. Приложение, PostgreSQL, Nginx, Node Exporter, Nginx Prometheus Exporter и Promtail работают на сервере `app`. Prometheus, Grafana и Loki работают на сервере `monitoring`.
 
+Исходники приложения, production `Dockerfile` и app-only CI находятся в ветке
+[`project-4`](https://github.com/autobol4ik/project-devops-deploy/tree/project-4)
+форка. Этот репозиторий содержит только Ansible-конфигурацию, monitoring assets
+и инфраструктурный CI. Полный SHA приложения закреплён в `APP_SOURCE_REF`
+файла `Makefile`.
+
 ## Адреса
 
 | Сервис | Адрес | IP |
@@ -23,13 +29,11 @@ Loki не публикуется в интернете. На сервере мо
 
 ## Подготовка инфраструктуры
 
-На локальной машине нужны Git, Make, Docker, JDK 25, Node.js 24, Python 3,
-`pip`, Ansible Core 2.21, ansible-lint 26.6 и `jq`. Для Ansible требуется
-доступ по SSH к обеим VM с правами `sudo`.
+На локальной машине нужны Git, Make, Python 3, `pip`, Ansible Core 2.21,
+ansible-lint 26.6 и `jq`. Для Ansible требуется доступ по SSH к обеим VM с
+правами `sudo`.
 
-Приложение основано на форке
-[`hexlet-components/project-devops-deploy`](https://github.com/hexlet-components/project-devops-deploy).
-Клонируйте репозиторий проекта:
+Клонируйте инфраструктурный репозиторий:
 
 ```bash
 git clone git@github.com:autobol4ik/devops-engineer-from-scratch-project-318.git
@@ -91,7 +95,6 @@ Vault содержит следующие переменные:
 - `vault_database_url`, `vault_database_username`, `vault_database_password`;
 - `vault_s3_bucket`, `vault_s3_region`, `vault_s3_endpoint`;
 - `vault_s3_access_key`, `vault_s3_secret_key`, `vault_s3_cdn_url`;
-- `vault_registry_username`, `vault_registry_token`;
 - `vault_metrics_basic_auth_password`;
 - `vault_grafana_admin_password`;
 - `vault_telegram_bot_token`, `vault_telegram_chat_id`.
@@ -123,11 +126,13 @@ make lint
 make test
 ```
 
-Подготовьте обе VM и выполните полный deploy. Образ приложения должен быть заранее опубликован в Docker Hub с тегом полного Git SHA:
+Подготовьте обе VM и выполните полный deploy. `make deploy` использует
+закреплённый `APP_SOURCE_REF`; образ с этим тегом заранее публикует app-only CI
+ветки `project-4`:
 
 ```bash
 make prepare
-make deploy IMAGE_TAG=<полный-40-символьный-Git-SHA>
+make deploy
 make smoke
 ```
 
@@ -135,7 +140,7 @@ make smoke
 
 ```bash
 make deploy-monitoring
-make deploy-app IMAGE_TAG=<полный-40-символьный-Git-SHA>
+make deploy-app
 ```
 
 Основные playbook находятся в `ansible/playbooks/`:
@@ -145,9 +150,10 @@ make deploy-app IMAGE_TAG=<полный-40-символьный-Git-SHA>
 - `app.yml` — приложение, exporters, Nginx и Promtail;
 - `smoke.yml` — сквозная проверка сервисов, метрик, dashboards, alerting и логов.
 
-При push в `main` GitHub Actions проверяет backend, frontend и Ansible, публикует теги `latest` и `${GITHUB_SHA}`, затем разворачивает обе VM по неизменяемому SHA. Для workflow нужны secrets:
+При push в `main` GitHub Actions проверяет границу репозитория и Ansible,
+подтверждает существование образа с точным `APP_SOURCE_REF`, затем разворачивает
+обе VM с этим неизменяемым SHA. Для workflow нужны secrets:
 
-- `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`;
 - `ANSIBLE_VAULT_PASSWORD`;
 - `DEPLOY_SSH_PRIVATE_KEY`, `DEPLOY_SSH_KNOWN_HOSTS`, `DEPLOY_USER`;
 - `APP_DEPLOY_HOST`, `APP_PRIVATE_IP`;
