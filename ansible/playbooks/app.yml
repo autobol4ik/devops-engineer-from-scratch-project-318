@@ -1,0 +1,87 @@
+---
+- name: Configure application and observability services
+  hosts: app
+  become: true
+  gather_facts: true
+  serial: 1
+
+  vars_files:
+    - ../group_vars/all/main.yml
+    - ../group_vars/app/main.yml
+
+  pre_tasks:
+    - name: Validate application topology
+      ansible.builtin.assert:
+        that:
+          - groups['app'] | length == 1
+          - groups['monitoring'] | length == 1
+          - private_ip is defined
+          - app_private_ip | length > 0
+          - monitoring_private_ip | length > 0
+          - metrics_basic_auth_password | length >= 12
+          - metrics_basic_auth_password != "CHANGE_ME"
+          - vault_database_url is match('^jdbc:postgresql://[^/]+/[^?]+[?].*sslmode=verify-full.*$')
+          - "'sslrootcert=/etc/ssl/certs/yandex-cloud-ca.pem' in vault_database_url"
+          - "'CHANGE_ME' not in vault_database_url"
+          - vault_database_username | length > 0
+          - vault_database_password | length >= 12
+          - vault_database_password != "CHANGE_ME"
+          - vault_s3_bucket | length > 2
+          - vault_s3_bucket != "CHANGE_ME"
+          - vault_s3_access_key | length >= 16
+          - vault_s3_access_key != "CHANGE_ME"
+          - vault_s3_secret_key | length >= 24
+          - vault_s3_secret_key != "CHANGE_ME"
+        fail_msg: Inventory topology or required Vault values are incomplete.
+      no_log: true
+      tags:
+        - always
+
+  roles:
+    - role: common
+      tags:
+        - prepare
+
+    - role: geerlingguy.docker
+      tags:
+        - prepare
+
+    - role: firewall
+      tags:
+        - prepare
+        - firewall
+
+    - role: geerlingguy.nginx
+      tags:
+        - prepare
+        - nginx
+
+    - role: geerlingguy.certbot
+      when: tls_enabled | bool
+      tags:
+        - tls
+
+    - role: application
+      tags:
+        - deploy
+        - application
+
+    - role: reverse_proxy
+      tags:
+        - deploy
+        - nginx
+
+    - role: node_exporter
+      tags:
+        - observability
+        - node_exporter
+
+    - role: nginx_exporter
+      tags:
+        - observability
+        - nginx_exporter
+
+    - role: promtail
+      tags:
+        - observability
+        - promtail

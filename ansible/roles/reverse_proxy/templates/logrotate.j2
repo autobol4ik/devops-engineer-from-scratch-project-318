@@ -1,0 +1,27 @@
+{{ nginx_access_log_path }} {
+    daily
+    rotate 14
+    missingok
+    compress
+    delaycompress
+    notifempty
+    create 0640 root adm
+    sharedscripts
+    postrotate
+        test ! -s /run/nginx.pid || kill -USR1 "$(cat /run/nginx.pid)"
+    endscript
+}
+
+{{ nginx_error_log_path }} {
+    daily
+    rotate 14
+    missingok
+    compress
+    delaycompress
+    notifempty
+    create 0640 syslog adm
+    sharedscripts
+    postrotate
+        systemctl kill --signal=HUP rsyslog.service >/dev/null 2>&1 || true
+    endscript
+}

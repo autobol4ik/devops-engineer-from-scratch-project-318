@@ -1,0 +1,299 @@
+---
+- name: Verify application and observability stack
+  hosts: monitoring
+  become: false
+  gather_facts: true
+
+  vars_files:
+    - ../group_vars/all/main.yml
+    - ../group_vars/app/main.yml
+    - ../group_vars/monitoring/main.yml
+
+  vars:
+    smoke_marker: "hexlet-4-smoke-{{ ansible_date_time.epoch }}"
+    expected_dashboard_uids:
+      - hexlet-4-system
+      - hexlet-4-application
+      - hexlet-4-nginx-http
+      - hexlet-4-status
+      - hexlet-4-logs
+
+  tasks:
+    - name: Check public application
+      ansible.builtin.uri:
+        url: "https://{{ app_domain }}/api/bulletins"
+        method: GET
+        status_code: 200
+        validate_certs: true
+
+    - name: Check protected application metrics
+      ansible.builtin.uri:
+        url: >-
+          http://{{ app_private_ip }}:{{ app_metrics_proxy_port
+          }}/actuator/prometheus
+        url_username: "{{ metrics_basic_auth_user }}"
+        url_password: "{{ metrics_basic_auth_password }}"
+        force_basic_auth: true
+        status_code: 200
+        return_content: true
+      register: application_metrics
+      no_log: true
+
+    - name: Confirm application metric payload
+      ansible.builtin.assert:
+        that:
+          - "'process_uptime_seconds' in application_metrics.content"
+
+    - name: Check Node Exporter
+      ansible.builtin.uri:
+        url: "http://{{ app_private_ip }}:{{ node_exporter_port }}/metrics"
+        status_code: 200
+        return_content: true
+      register: node_metrics
+
+    - name: Confirm required host metrics
+      ansible.builtin.assert:
+        that:
+          - "'node_cpu_seconds_total' in node_metrics.content"
+          - "'node_memory_MemAvailable_bytes' in node_metrics.content"
+          - "'node_filesystem_avail_bytes' in node_metrics.content"
+          - "'node_network_receive_bytes_total' in node_metrics.content"
+          - "'node_network_transmit_bytes_total' in node_metrics.content"
+          - "'node_procs_running' in node_metrics.content"
+          - "'node_systemd_unit_state' in node_metrics.content"
+          - >-
+            'node_scrape_collector_success{collector="netdev"} 1'
+            in node_metrics.content
+
+    - name: Check Nginx exporter
+      ansible.builtin.uri:
+        url: "http://{{ app_private_ip }}:{{ nginx_exporter_port }}/metrics"
+        status_code: 200
+        return_content: true
+      register: nginx_metrics
+
+    - name: Confirm Nginx metrics
+      ansible.builtin.assert:
+        that:
+          - "'nginx_connections_active' in nginx_metrics.content"
+          - "'nginx_http_requests_total' in nginx_metrics.content"
+
+    - name: Check Prometheus readiness
+      ansible.builtin.uri:
+        url: >-
+          https://{{ monitoring_domain }}/prometheus/-/ready
+        status_code: 200
+        validate_certs: true
+
+    - name: Query Prometheus targets
+      ansible.builtin.uri:
+        url: >-
+          https://{{ monitoring_domain }}/prometheus/api/v1/query?query=up
+        status_code: 200
+        return_content: true
+        validate_certs: true
+      register: prometheus_up
+      until: >-
+        prometheus_up.json.status == "success" and
+        prometheus_up.json.data.result | length >= 3 and
+        prometheus_up.json.data.result
+        | map(attribute='value')
+        | map('last')
+        | map('float')
+        | min == 1.0
+      retries: 12
+      delay: 5
+
+    - name: Confirm required Prometheus targets are up
+      ansible.builtin.assert:
+        that:
+          - prometheus_up.json.status == "success"
+          - prometheus_up.json.data.result | length >= 3
+          - >-
+            prometheus_up.json.data.result
+            | map(attribute='value')
+            | map('last')
+            | map('float')
+            | min == 1.0
+
+    - name: Check Grafana health
+      ansible.builtin.uri:
+        url: "https://{{ monitoring_domain }}/api/health"
+        status_code: 200
+        return_content: true
+        validate_certs: true
+      register: grafana_health
+
+    - name: Confirm Grafana database is ready
+      ansible.builtin.assert:
+        that:
+          - grafana_health.json.database == "ok"
+
+    - name: Check provisioned Grafana dashboards
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ grafana_port }}/api/search?type=dash-db"
+        url_username: "{{ grafana_admin_user }}"
+        url_password: "{{ grafana_admin_password }}"
+        force_basic_auth: true
+        status_code: 200
+        return_content: true
+      register: grafana_dashboards
+      no_log: true
+
+    - name: Confirm all required dashboards are available
+      ansible.builtin.assert:
+        that:
+          - >-
+            expected_dashboard_uids
+            | difference(
+              grafana_dashboards.json
+              | map(attribute='uid')
+              | list
+            )
+            | length == 0
+
+    - name: Check provisioned Grafana contact points
+      ansible.builtin.uri:
+        url: >-
+          http://127.0.0.1:{{ grafana_port
+          }}/api/v1/provisioning/contact-points
+        url_username: "{{ grafana_admin_user }}"
+        url_password: "{{ grafana_admin_password }}"
+        force_basic_auth: true
+        status_code: 200
+        return_content: true
+      register: grafana_contact_points
+      no_log: true
+
+    - name: Confirm Telegram contact point is available
+      ansible.builtin.assert:
+        that:
+          - >-
+            'Telegram' in (
+              grafana_contact_points.json
+              | map(attribute='name')
+              | list
+            )
+
+    - name: Check provisioned Grafana notification policy
+      ansible.builtin.uri:
+        url: >-
+          http://127.0.0.1:{{ grafana_port
+          }}/api/v1/provisioning/policies
+        url_username: "{{ grafana_admin_user }}"
+        url_password: "{{ grafana_admin_password }}"
+        force_basic_auth: true
+        status_code: 200
+        return_content: true
+      register: grafana_notification_policy
+      no_log: true
+
+    - name: Confirm Telegram notification policy is active
+      ansible.builtin.assert:
+        that:
+          - grafana_notification_policy.json.receiver == "Telegram"
+
+    - name: Check Loki readiness
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ loki_port }}/ready"
+        status_code: 200
+
+    - name: Generate an Nginx access log marker
+      ansible.builtin.uri:
+        url: >-
+          https://{{ app_domain }}/?smoke={{ smoke_marker }}
+        method: GET
+        status_code: 200
+        validate_certs: true
+
+    - name: Wait for the marker in Loki
+      ansible.builtin.uri:
+        url: >-
+          http://127.0.0.1:{{ loki_port }}/loki/api/v1/query_range?query={{
+          ('{job="nginx-access"} |= "' ~ smoke_marker ~ '"') | urlencode
+          }}&limit=10
+        status_code: 200
+        return_content: true
+      register: loki_query
+      until:
+        - loki_query.json.status == "success"
+        - loki_query.json.data.result | length > 0
+      retries: 12
+      delay: 5
+
+    - name: Generate an application log marker
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ app_container_name }}"
+          - sh
+          - -c
+          - >-
+            printf '%s\n'
+            '{"level":"INFO","logger_name":"smoke","message":"{{
+            smoke_marker }}-application"}' > /proc/1/fd/1
+      delegate_to: "{{ groups['app'][0] }}"
+      become: true
+      changed_when: false
+
+    - name: Wait for the application marker in Loki
+      ansible.builtin.uri:
+        url: >-
+          http://127.0.0.1:{{ loki_port }}/loki/api/v1/query_range?query={{
+          ('{job="application"} |= "' ~ smoke_marker ~
+          '-application"') | urlencode
+          }}&limit=1
+        status_code: 200
+        return_content: true
+      register: application_log_query
+      until:
+        - application_log_query.json.status == "success"
+        - application_log_query.json.data.result | length > 0
+      retries: 12
+      delay: 5
+
+    - name: Generate a structured Nginx error log marker
+      ansible.builtin.command:
+        argv:
+          - logger
+          - --priority
+          - user.notice
+          - --tag
+          - hexlet_3_nginx_error
+          - "{{ smoke_marker }}-nginx-error"
+      delegate_to: "{{ groups['app'][0] }}"
+      become: true
+      changed_when: false
+
+    - name: Wait for structured Nginx error logs in Loki
+      ansible.builtin.uri:
+        url: >-
+          http://127.0.0.1:{{ loki_port }}/loki/api/v1/query_range?query={{
+          ('{job="nginx-error"} |= "' ~ smoke_marker ~
+          '-nginx-error"') | urlencode
+          }}&limit=1
+        status_code: 200
+        return_content: true
+      register: nginx_error_log_query
+      until:
+        - nginx_error_log_query.json.status == "success"
+        - nginx_error_log_query.json.data.result | length > 0
+      retries: 12
+      delay: 5
+
+    - name: Check provisioned Grafana alert rules
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ grafana_port }}/api/v1/provisioning/alert-rules"
+        url_username: "{{ grafana_admin_user }}"
+        url_password: "{{ grafana_admin_password }}"
+        force_basic_auth: true
+        status_code: 200
+        return_content: true
+      register: grafana_alert_rules
+      no_log: true
+
+    - name: Confirm alert rules are available
+      ansible.builtin.assert:
+        that:
+          - grafana_alert_rules.json | length >= 6

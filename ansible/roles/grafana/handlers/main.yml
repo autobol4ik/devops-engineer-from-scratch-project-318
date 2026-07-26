@@ -1,0 +1,7 @@
+---
+- name: Restart Grafana container
+  community.docker.docker_container:
+    name: "{{ grafana_container_name }}"
+    state: started
+    restart: true
+  listen: Restart Grafana

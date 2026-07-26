@@ -1,0 +1,7 @@
+---
+- name: Restart Loki container
+  community.docker.docker_container:
+    name: "{{ loki_container_name }}"
+    state: started
+    restart: true
+  listen: Restart Loki

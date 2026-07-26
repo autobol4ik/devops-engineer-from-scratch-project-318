@@ -1,0 +1,36 @@
+---
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    environment: {{ deployment_environment | to_json }}
+
+rule_files:
+  - /etc/prometheus/alert-rules.yml
+
+scrape_configs:
+  - job_name: application
+    scheme: http
+    metrics_path: /actuator/prometheus
+    basic_auth:
+      username: {{ metrics_basic_auth_user | to_json }}
+      password_file: /etc/prometheus/app-metrics-password
+    static_configs:
+      - targets:
+          - {{ (hostvars[groups['app'][0]].private_ip ~ ':' ~ app_metrics_proxy_port) | to_json }}
+        labels:
+          service: application
+
+  - job_name: node
+    static_configs:
+      - targets:
+          - {{ (hostvars[groups['app'][0]].private_ip ~ ':' ~ node_exporter_port) | to_json }}
+        labels:
+          service: node-exporter
+
+  - job_name: nginx
+    static_configs:
+      - targets:
+          - {{ (hostvars[groups['app'][0]].private_ip ~ ':' ~ nginx_exporter_port) | to_json }}
+        labels:
+          service: nginx-exporter

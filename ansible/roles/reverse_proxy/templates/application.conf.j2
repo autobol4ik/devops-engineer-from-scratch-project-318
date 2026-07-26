@@ -1,0 +1,166 @@
+log_format hexlet_3_json escape=json
+    '{"timestamp":"$time_iso8601",'
+    '"remote_addr":"$remote_addr",'
+    '"remote_user":"$remote_user",'
+    '"request_method":"$request_method",'
+    '"request_uri":"$request_uri",'
+    '"server_protocol":"$server_protocol",'
+    '"status":$status,'
+    '"body_bytes_sent":$body_bytes_sent,'
+    '"request_time":$request_time,'
+    '"upstream_response_time":"$upstream_response_time",'
+    '"http_referer":"$http_referer",'
+    '"http_user_agent":"$http_user_agent"}';
+
+upstream hexlet_3_backend {
+    server 127.0.0.1:{{ app_port }};
+    keepalive 16;
+}
+
+upstream hexlet_3_management {
+    server 127.0.0.1:{{ app_management_internal_port }};
+    keepalive 4;
+}
+
+server {
+    listen 127.0.0.1:{{ nginx_stub_status_port }};
+    server_name localhost;
+
+    access_log off;
+
+    location = /stub_status {
+        stub_status;
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+    }
+
+    location / {
+        return 404;
+    }
+}
+
+server {
+    listen {{ app_private_ip }}:{{ app_metrics_proxy_port }};
+    server_name _;
+
+    access_log {{ nginx_access_log_path }} hexlet_3_json;
+    error_log syslog:server=unix:/dev/log,tag=hexlet_3_nginx_error,nohostname notice;
+
+    allow {{ monitoring_private_ip }};
+    deny all;
+
+    auth_basic "Metrics";
+    auth_basic_user_file /etc/nginx/.hexlet-3-metrics.htpasswd;
+
+    location ~ ^/actuator/(?:health(?:/.*)?|metrics(?:/.*)?|prometheus)$ {
+        proxy_pass http://hexlet_3_management;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location / {
+        return 404;
+    }
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name {{ app_domain }};
+
+    access_log {{ nginx_access_log_path }} hexlet_3_json;
+    error_log syslog:server=unix:/dev/log,tag=hexlet_3_nginx_error,nohostname notice;
+
+{% if tls_enabled | bool %}
+    location / {
+        return 301 https://$host$request_uri;
+    }
+{% else %}
+    location / {
+        proxy_pass http://hexlet_3_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+{% endif %}
+}
+
+{% if tls_enabled | bool %}
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name {{ app_domain }};
+
+    ssl_certificate /etc/letsencrypt/live/{{ app_domain }}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/{{ app_domain }}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+
+    access_log {{ nginx_access_log_path }} hexlet_3_json;
+    error_log syslog:server=unix:/dev/log,tag=hexlet_3_nginx_error,nohostname notice;
+
+    location /api/files/raw {
+        proxy_pass http://hexlet_3_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache hexlet_3_cache;
+        proxy_cache_valid 200 10m;
+        proxy_cache_lock on;
+        add_header X-Cache-Status $upstream_cache_status;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy strict-origin-when-cross-origin always;
+    }
+
+    location /api/ {
+        proxy_pass http://hexlet_3_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+    }
+
+    location ~* \.(?:css|js|ico|png|jpg|jpeg|gif|svg|webp|woff2?)$ {
+        proxy_pass http://hexlet_3_backend;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache hexlet_3_cache;
+        proxy_cache_valid 200 1h;
+        proxy_cache_lock on;
+        add_header Cache-Control "public, max-age=3600, immutable";
+        add_header X-Cache-Status $upstream_cache_status;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy strict-origin-when-cross-origin always;
+    }
+
+    location / {
+        proxy_pass http://hexlet_3_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_intercept_errors on;
+        error_page 404 =200 /index.html;
+    }
+}
+{% endif %}

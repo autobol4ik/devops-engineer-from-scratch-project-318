@@ -1,0 +1,137 @@
+---
+name: Infrastructure CI/CD
+
+"on":
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_NAME: autobol4ik/hexlet-4-bulletin-board
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      app-source-ref: ${{ steps.source.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install validation tools
+        run: >-
+          python -m pip install
+          ansible-core==2.21.2
+          ansible-lint==26.6.0
+      - name: Install Ansible dependencies
+        run: make ansible-install
+      - name: Read pinned application revision
+        id: source
+        run: |
+          ref="$(make --silent print-app-source-ref)"
+          printf '%s\n' "$ref" | grep -Eq '^[0-9a-f]{40}$'
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - name: Validate infrastructure repository
+        run: make check
+
+  image:
+    needs:
+      - validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - name: Check pinned application image
+        env:
+          APP_SOURCE_REF: ${{ needs.validate.outputs.app-source-ref }}
+        run: docker buildx imagetools inspect "$IMAGE_NAME:$APP_SOURCE_REF"
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs:
+      - validate
+      - image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://hexlet-3.duckdns.org
+    concurrency:
+      group: hexlet-4-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install Ansible
+        run: python -m pip install ansible-core==2.21.2
+      - name: Configure deployment access
+        env:
+          ANSIBLE_VAULT_PASSWORD: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
+          APP_DEPLOY_HOST: ${{ secrets.APP_DEPLOY_HOST }}
+          APP_PRIVATE_IP: ${{ secrets.APP_PRIVATE_IP }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          MONITORING_DEPLOY_HOST: ${{ secrets.MONITORING_DEPLOY_HOST }}
+          MONITORING_PRIVATE_IP: ${{ secrets.MONITORING_PRIVATE_IP }}
+        run: |
+          set -euo pipefail
+
+          deploy_directory="$RUNNER_TEMP/hexlet-4-deploy"
+          install -d -m 0700 "$deploy_directory"
+          install -m 0600 /dev/null "$deploy_directory/id_ed25519"
+          install -m 0600 /dev/null "$deploy_directory/known_hosts"
+          install -m 0600 /dev/null .vault-password
+
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" \
+            > "$deploy_directory/id_ed25519"
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" \
+            > "$deploy_directory/known_hosts"
+          printf '%s\n' "$ANSIBLE_VAULT_PASSWORD" > .vault-password
+
+          cat > ansible/inventories/production.yml <<EOF
+          ---
+          all:
+            children:
+              app:
+                hosts:
+                  hexlet-3-vm:
+                    ansible_host: ${APP_DEPLOY_HOST}
+                    ansible_user: ${DEPLOY_USER}
+                    private_ip: ${APP_PRIVATE_IP}
+                    ansible_ssh_private_key_file: ${deploy_directory}/id_ed25519
+                    ansible_ssh_common_args: >-
+                      -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes
+                      -o StrictHostKeyChecking=yes
+                      -o UserKnownHostsFile=${deploy_directory}/known_hosts
+              monitoring:
+                hosts:
+                  hexlet-4-monitoring:
+                    ansible_host: ${MONITORING_DEPLOY_HOST}
+                    ansible_user: ${DEPLOY_USER}
+                    private_ip: ${MONITORING_PRIVATE_IP}
+                    ansible_ssh_private_key_file: ${deploy_directory}/id_ed25519
+                    ansible_ssh_common_args: >-
+                      -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes
+                      -o StrictHostKeyChecking=yes
+                      -o UserKnownHostsFile=${deploy_directory}/known_hosts
+          EOF
+      - name: Install Ansible dependencies
+        run: make ansible-install
+      - name: Deploy pinned application and observability stack
+        run: make deploy
+      - name: Run smoke checks
+        run: make smoke
+      - name: Remove deployment credentials
+        if: always()
+        run: |
+          rm -f .vault-password ansible/inventories/production.yml
+          rm -rf "$RUNNER_TEMP/hexlet-4-deploy"

@@ -1,0 +1,99 @@
+---
+- name: Create Promtail service account
+  ansible.builtin.user:
+    name: promtail
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    groups:
+      - adm
+      - docker
+    append: true
+
+- name: Create Promtail directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: promtail
+    mode: "{{ item.mode }}"
+  loop:
+    - path: "{{ promtail_config_directory }}"
+      owner: root
+      mode: "0750"
+    - path: "{{ promtail_data_directory }}"
+      owner: promtail
+      mode: "0750"
+    - path: "/var/cache/hexlet-4/promtail-{{ promtail_version }}"
+      owner: root
+      mode: "0755"
+
+- name: Download Promtail archive
+  ansible.builtin.get_url:
+    url: "{{ promtail_download_url }}"
+    dest: "/var/cache/hexlet-4/{{ promtail_archive }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Download Promtail checksums
+  ansible.builtin.get_url:
+    url: "{{ promtail_checksum_url }}"
+    dest: /var/cache/hexlet-4/promtail-sha256sums.txt
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Verify Promtail archive
+  ansible.builtin.command:
+    argv:
+      - sha256sum
+      - --check
+      - --ignore-missing
+      - promtail-sha256sums.txt
+    chdir: /var/cache/hexlet-4
+  changed_when: false
+
+- name: Extract Promtail archive
+  ansible.builtin.unarchive:
+    src: "/var/cache/hexlet-4/{{ promtail_archive }}"
+    dest: "/var/cache/hexlet-4/promtail-{{ promtail_version }}"
+    remote_src: true
+    creates: >-
+      /var/cache/hexlet-4/promtail-{{ promtail_version }}/promtail-linux-amd64
+
+- name: Install Promtail binary
+  ansible.builtin.copy:
+    src: >-
+      /var/cache/hexlet-4/promtail-{{ promtail_version }}/promtail-linux-amd64
+    dest: /usr/local/bin/promtail
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart Promtail
+
+- name: Install Promtail configuration
+  ansible.builtin.template:
+    src: config.yml.j2
+    dest: "{{ promtail_config_directory }}/config.yml"
+    owner: root
+    group: promtail
+    mode: "0640"
+  notify: Restart Promtail
+
+- name: Install Promtail systemd unit
+  ansible.builtin.template:
+    src: promtail.service.j2
+    dest: /etc/systemd/system/promtail.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Promtail
+
+- name: Enable and start Promtail
+  ansible.builtin.systemd_service:
+    name: promtail
+    state: started
+    enabled: true
+    daemon_reload: true

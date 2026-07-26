@@ -1,0 +1,80 @@
+---
+grafana_alert_rules:
+  - uid: hexlet4-app-down
+    title: Application container is unavailable
+    expression: min(up{job="application"})
+    lookback: 300
+    comparator: lt
+    threshold: 1
+    for_duration: 2m
+    no_data_state: Alerting
+    service: application
+    severity: critical
+    summary: Application metrics endpoint is unavailable
+  - uid: hexlet4-http-5xx
+    title: Application returns HTTP 5xx
+    expression: >-
+      sum(rate(http_server_requests_seconds_count{
+      job="application",status=~"5.."}[5m])) or vector(0)
+    lookback: 600
+    comparator: gt
+    threshold: 0
+    for_duration: 2m
+    no_data_state: OK
+    service: application
+    severity: warning
+    summary: Application is returning server errors
+  - uid: hexlet4-cpu-high
+    title: Host CPU usage is high
+    expression: >-
+      100 - avg by (instance) (rate(node_cpu_seconds_total{
+      job="node",mode="idle"}[5m])) * 100
+    lookback: 600
+    comparator: gt
+    threshold: 85
+    for_duration: 10m
+    no_data_state: Alerting
+    service: host
+    severity: warning
+    summary: CPU usage has exceeded 85 percent
+  - uid: hexlet4-memory-high
+    title: Host memory usage is high
+    expression: >-
+      (1 - node_memory_MemAvailable_bytes{job="node"} /
+      node_memory_MemTotal_bytes{job="node"}) * 100
+    lookback: 600
+    comparator: gt
+    threshold: 90
+    for_duration: 10m
+    no_data_state: Alerting
+    service: host
+    severity: warning
+    summary: Memory usage has exceeded 90 percent
+  - uid: hexlet4-disk-high
+    title: Host disk usage is high
+    expression: >-
+      (1 - node_filesystem_avail_bytes{
+      job="node",fstype!~"tmpfs|overlay|squashfs",
+      mountpoint!~"/run($|/)|/var/lib/docker/.+"} /
+      node_filesystem_size_bytes{
+      job="node",fstype!~"tmpfs|overlay|squashfs",
+      mountpoint!~"/run($|/)|/var/lib/docker/.+"}) * 100
+    lookback: 900
+    comparator: gt
+    threshold: 85
+    for_duration: 15m
+    no_data_state: Alerting
+    service: host
+    severity: warning
+    summary: Disk usage has exceeded 85 percent
+  - uid: hexlet4-metrics-missing
+    title: Required metrics are missing
+    expression: sum(up{job=~"application|node|nginx"})
+    lookback: 300
+    comparator: lt
+    threshold: 3
+    for_duration: 3m
+    no_data_state: Alerting
+    service: monitoring
+    severity: critical
+    summary: One or more required metrics targets are unavailable

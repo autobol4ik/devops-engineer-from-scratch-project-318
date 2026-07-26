@@ -1,0 +1,90 @@
+---
+- name: Configure monitoring server
+  hosts: monitoring
+  become: true
+  gather_facts: true
+  serial: 1
+
+  vars_files:
+    - ../group_vars/all/main.yml
+    - ../group_vars/monitoring/main.yml
+
+  pre_tasks:
+    - name: Check inventory groups
+      ansible.builtin.assert:
+        that:
+          - groups.get('app', []) | length == 1
+          - groups.get('monitoring', []) | length == 1
+        fail_msg: Inventory must contain one app host and one monitoring host.
+      tags:
+        - always
+
+    - name: Check private addresses
+      ansible.builtin.assert:
+        that:
+          - private_ip is match('^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$')
+          - >-
+            hostvars[groups['app'][0]].private_ip is
+            match('^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$')
+        fail_msg: Both inventory hosts must define a valid private_ip.
+      tags:
+        - always
+
+    - name: Check monitoring secrets
+      ansible.builtin.assert:
+        that:
+          - metrics_basic_auth_password | length >= 12
+          - metrics_basic_auth_password != "CHANGE_ME"
+          - grafana_admin_password | length >= 16
+          - grafana_admin_password != "CHANGE_ME"
+          - >-
+            not (grafana_alerting_enabled | bool) or
+            telegram_bot_token is
+            match('^[0-9]+:[A-Za-z0-9_-]{20,}$')
+          - >-
+            not (grafana_alerting_enabled | bool) or
+            telegram_chat_id | string is match('^-?[0-9]+$')
+        fail_msg: Required monitoring Vault values are incomplete.
+      no_log: true
+      tags:
+        - always
+
+  roles:
+    - role: common
+      tags:
+        - prepare
+
+    - role: geerlingguy.docker
+      tags:
+        - prepare
+
+    - role: firewall
+      tags:
+        - prepare
+        - firewall
+
+    - role: geerlingguy.nginx
+      tags:
+        - nginx
+
+    - role: geerlingguy.certbot
+      when: tls_enabled | bool
+      tags:
+        - tls
+
+    - role: prometheus
+      tags:
+        - prometheus
+
+    - role: loki
+      tags:
+        - loki
+
+    - role: grafana
+      tags:
+        - grafana
+
+    - role: monitoring_proxy
+      tags:
+        - nginx
+        - monitoring

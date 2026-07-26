@@ -1,0 +1,218 @@
+---
+- name: Check Grafana variables
+  ansible.builtin.assert:
+    that:
+      - grafana_version == "13.1.0"
+      - grafana_admin_user | length > 0
+      - grafana_admin_password | length >= 16
+      - grafana_admin_password != "CHANGE_ME"
+    fail_msg: Grafana version and administrator credentials must be configured.
+  no_log: true
+
+- name: Check Telegram variables
+  ansible.builtin.assert:
+    that:
+      - telegram_bot_token is match('^[0-9]+:[A-Za-z0-9_-]{20,}$')
+      - telegram_chat_id | string is match('^-?[0-9]+$')
+    fail_msg: >-
+      Telegram credentials must be stored in Ansible Vault when alerting is
+      enabled.
+  when: grafana_alerting_enabled | bool
+  no_log: true
+
+- name: Create Grafana provisioning directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ grafana_provisioning_directory }}"
+    - "{{ grafana_provisioning_directory }}/datasources"
+    - "{{ grafana_provisioning_directory }}/dashboards"
+    - "{{ grafana_provisioning_directory }}/alerting"
+    - "{{ grafana_provisioning_directory }}/plugins"
+    - "{{ grafana_dashboards_directory }}"
+
+- name: Install Grafana provisioning files
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - src: provisioning/datasources/datasources.yml.j2
+      dest: "{{ grafana_provisioning_directory }}/datasources/datasources.yml"
+    - src: provisioning/dashboards/dashboards.yml.j2
+      dest: "{{ grafana_provisioning_directory }}/dashboards/dashboards.yml"
+    - src: provisioning/alerting/alert-rules.yml.j2
+      dest: "{{ grafana_provisioning_directory }}/alerting/alert-rules.yml"
+  notify: Restart Grafana
+
+- name: Install Telegram contact point
+  ansible.builtin.template:
+    src: provisioning/alerting/contact-points.yml.j2
+    dest: "{{ grafana_provisioning_directory }}/alerting/contact-points.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  when: grafana_alerting_enabled | bool
+  notify: Restart Grafana
+
+- name: Remove Telegram contact point when disabled
+  ansible.builtin.file:
+    path: "{{ grafana_provisioning_directory }}/alerting/contact-points.yml"
+    state: absent
+  when: not (grafana_alerting_enabled | bool)
+  notify: Restart Grafana
+
+- name: Install Grafana dashboards
+  ansible.builtin.copy:
+    src: dashboards/
+    dest: "{{ grafana_dashboards_directory }}/"
+    owner: root
+    group: root
+    mode: "0644"
+    directory_mode: "0755"
+  notify: Restart Grafana
+
+- name: Create monitoring Docker network
+  community.docker.docker_network:
+    name: "{{ monitoring_network_name }}"
+    state: present
+
+- name: Create Grafana data volume
+  community.docker.docker_volume:
+    name: "{{ grafana_data_volume }}"
+    state: present
+
+- name: Pull Grafana image
+  community.docker.docker_image:
+    name: "{{ grafana_image }}"
+    source: pull
+
+- name: Assemble Grafana environment
+  ansible.builtin.set_fact:
+    grafana_runtime_environment:
+      GF_SECURITY_ADMIN_USER: "{{ grafana_admin_user }}"
+      GF_SECURITY_ADMIN_PASSWORD: "{{ grafana_admin_password }}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_DOMAIN: "{{ monitoring_domain }}"
+      GF_SERVER_ROOT_URL: "https://{{ monitoring_domain }}/"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_LOG_MODE: console
+      GF_LOG_CONSOLE_FORMAT: json
+      GF_PATHS_PROVISIONING: /etc/grafana/provisioning
+      NO_PROXY: "{{ grafana_no_proxy }}"
+  no_log: true
+
+- name: Add optional HTTPS proxy to Grafana environment
+  ansible.builtin.set_fact:
+    grafana_runtime_environment: >-
+      {{
+        grafana_runtime_environment | combine({
+          'HTTPS_PROXY': grafana_https_proxy
+        })
+      }}
+  when: grafana_https_proxy | length > 0
+  no_log: true
+
+- name: Add Telegram secrets to Grafana environment
+  ansible.builtin.set_fact:
+    grafana_runtime_environment: >-
+      {{
+        grafana_runtime_environment | combine({
+          'TELEGRAM_BOT_TOKEN': telegram_bot_token | string,
+          'TELEGRAM_CHAT_ID': telegram_chat_id | string
+        })
+      }}
+  when: grafana_alerting_enabled | bool
+  no_log: true
+
+- name: Start Grafana container
+  community.docker.docker_container:
+    name: "{{ grafana_container_name }}"
+    image: "{{ grafana_image }}"
+    state: started
+    restart_policy: unless-stopped
+    pull: never
+    memory: "{{ grafana_memory_limit }}"
+    pids_limit: "{{ grafana_pids_limit }}"
+    env: "{{ grafana_runtime_environment }}"
+    networks:
+      - name: "{{ monitoring_network_name }}"
+    networks_cli_compatible: true
+    published_ports:
+      - "127.0.0.1:{{ grafana_port }}:3000"
+    volumes:
+      - "{{ grafana_data_volume }}:/var/lib/grafana"
+      - "{{ grafana_provisioning_directory }}:/etc/grafana/provisioning:ro"
+      - "{{ grafana_dashboards_directory }}:/var/lib/grafana/dashboards:ro"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opts:
+      - no-new-privileges:true
+    log_driver: local
+    log_options:
+      max-size: 10m
+      max-file: "3"
+  no_log: true
+
+- name: Apply pending Grafana restart
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for Grafana health endpoint
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ grafana_port }}/api/health"
+    status_code: 200
+    return_content: true
+  register: grafana_health
+  until: grafana_health.status == 200
+  retries: 30
+  delay: 2
+  changed_when: false
+
+- name: Check configured Grafana administrator credentials
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ grafana_port }}/api/user"
+    url_username: "{{ grafana_admin_user }}"
+    url_password: "{{ grafana_admin_password }}"
+    force_basic_auth: true
+    status_code:
+      - 200
+      - 401
+  register: grafana_admin_auth
+  changed_when: false
+  no_log: true
+
+- name: Reset changed Grafana administrator password
+  community.docker.docker_container_exec:
+    container: "{{ grafana_container_name }}"
+    command:
+      - grafana
+      - cli
+      - --homepath
+      - /usr/share/grafana
+      - admin
+      - reset-admin-password
+      - "{{ grafana_admin_password }}"
+  when: grafana_admin_auth.status == 401
+  no_log: true
+
+- name: Verify Grafana administrator credentials
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ grafana_port }}/api/user"
+    url_username: "{{ grafana_admin_user }}"
+    url_password: "{{ grafana_admin_password }}"
+    force_basic_auth: true
+    status_code: 200
+  changed_when: false
+  no_log: true

@@ -1,0 +1,16 @@
+---
+groups:
+{% for group in prometheus_rule_groups %}
+  - name: {{ group.name | to_json }}
+    rules:
+{% for rule in group.rules %}
+      - alert: {{ rule.alert }}
+        expr: {{ rule.expression | to_json }}
+        for: {{ rule.duration }}
+        labels:
+          service: {{ rule.service | to_json }}
+          severity: {{ rule.severity | to_json }}
+        annotations:
+          summary: {{ rule.summary | to_json }}
+{% endfor %}
+{% endfor %}
